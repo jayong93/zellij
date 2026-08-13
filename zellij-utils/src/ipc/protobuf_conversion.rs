@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use crate::{
     client_server_contract::client_server_contract::{
         client_to_server_msg, server_to_client_msg, ActionMsg, AttachClientMsg,
@@ -10,8 +12,9 @@ use crate::{
         HostTerminalThemeIndication as ProtoHostTerminalThemeIndication,
         InputMode as ProtoInputMode, KeyMsg, KillSessionMsg, LayoutMetadata as ProtoLayoutMetadata,
         LogErrorMsg, LogMsg, PaneMetadata as ProtoPaneMetadata, PaneRenderUpdateMsg,
-        QueryTerminalSizeMsg, RenamedSessionMsg, RenderMsg,
-        ServerToClientMsg as ProtoServerToClientMsg, StartWebServerMsg, SubscribeToPaneRendersMsg,
+        QueryTerminalSizeMsg, RenamedSessionMsg, RenderMsg, ResizeCause as ProtoResizeCause,
+        ServerToClientMsg as ProtoServerToClientMsg, SetSoftKeyboardMsg,
+        SoftKeyboardVisibilityChangedMsg, StartWebServerMsg, SubscribeToPaneRendersMsg,
         SubscribedPaneClosedMsg, SwitchSessionMsg, TabMetadata as ProtoTabMetadata,
         TerminalPixelDimensionsMsg, TerminalResizeMsg, UnblockCliPipeInputMsg,
         UnblockInputThreadMsg, WebServerStartedMsg,
@@ -19,7 +22,7 @@ use crate::{
     data::{HostTerminalThemeMode, InputMode, PaneId},
     errors::prelude::*,
     ipc::{
-        ClientToServerMsg, ColorRegister, ExitReason, PaneReference, PixelDimensions,
+        ClientToServerMsg, ColorRegister, ExitReason, PaneReference, PixelDimensions, ResizeCause,
         ServerToClientMsg,
     },
 };
@@ -51,9 +54,11 @@ impl From<ClientToServerMsg> for ProtoClientToServerMsg {
                     color_registers: color_registers.into_iter().map(|cr| cr.into()).collect(),
                 })
             },
-            ClientToServerMsg::TerminalResize { new_size } => {
+            ClientToServerMsg::TerminalResize { new_size, cause } => {
+                let cause_proto: ProtoResizeCause = cause.into();
                 client_to_server_msg::Message::TerminalResize(TerminalResizeMsg {
                     new_size: Some(new_size.into()),
+                    cause: cause_proto as i32,
                 })
             },
             ClientToServerMsg::FirstClientConnected {
@@ -146,6 +151,11 @@ impl From<ClientToServerMsg> for ProtoClientToServerMsg {
                     },
                 )
             },
+            ClientToServerMsg::SoftKeyboardVisibilityChanged { visible } => {
+                client_to_server_msg::Message::SoftKeyboardVisibilityChanged(
+                    SoftKeyboardVisibilityChangedMsg { visible },
+                )
+            },
         };
 
         ProtoClientToServerMsg {
@@ -193,11 +203,15 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
                 })
             },
             Some(client_to_server_msg::Message::TerminalResize(resize)) => {
+                let cause = ProtoResizeCause::from_i32(resize.cause)
+                    .unwrap_or(ProtoResizeCause::Viewport)
+                    .into();
                 Ok(ClientToServerMsg::TerminalResize {
                     new_size: resize
                         .new_size
                         .ok_or_else(|| anyhow!("Missing new_size"))?
                         .try_into()?,
+                    cause,
                 })
             },
             Some(client_to_server_msg::Message::FirstClientConnected(first_client)) => {
@@ -287,6 +301,11 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
                     mode: proto_mode.into(),
                 })
             },
+            Some(client_to_server_msg::Message::SoftKeyboardVisibilityChanged(msg)) => {
+                Ok(ClientToServerMsg::SoftKeyboardVisibilityChanged {
+                    visible: msg.visible,
+                })
+            },
             None => Err(anyhow!("Empty ClientToServerMsg message")),
         }
     }
@@ -371,6 +390,9 @@ impl From<ServerToClientMsg> for ProtoServerToClientMsg {
                     token,
                     query_bytes,
                 })
+            },
+            ServerToClientMsg::SetSoftKeyboard { on } => {
+                server_to_client_msg::Message::SetSoftKeyboard(SetSoftKeyboardMsg { on })
             },
         };
 
@@ -483,6 +505,9 @@ impl TryFrom<ProtoServerToClientMsg> for ServerToClientMsg {
                     token: msg.token,
                     query_bytes: msg.query_bytes,
                 })
+            },
+            Some(server_to_client_msg::Message::SetSoftKeyboard(msg)) => {
+                Ok(ServerToClientMsg::SetSoftKeyboard { on: msg.on })
             },
             None => Err(anyhow!("Empty ServerToClientMsg message")),
         }
@@ -714,9 +739,11 @@ impl From<crate::input::options::Options>
                 crate::data::WebSharing::Disabled => ProtoWebSharing::Disabled as i32,
             }),
             stacked_resize: options.stacked_resize,
+            stacked_pane_list: options.stacked_pane_list,
             show_startup_tips: options.show_startup_tips,
             show_release_notes: options.show_release_notes,
             advanced_mouse_actions: options.advanced_mouse_actions,
+            mouse_scroll_resize: options.mouse_scroll_resize,
             mouse_hover_effects: options.mouse_hover_effects,
             web_server_ip: options.web_server_ip.map(|ip| ip.to_string()),
             web_server_port: options.web_server_port.map(|p| p as u32),
@@ -732,6 +759,22 @@ impl From<crate::input::options::Options>
             visual_bell: options.visual_bell,
             focus_follows_mouse: options.focus_follows_mouse,
             mouse_click_through: options.mouse_click_through,
+            mobile_layout: options.mobile_layout.map(|m| {
+                use crate::client_server_contract::client_server_contract::MobileLayout as ProtoMobileLayout;
+                use crate::input::options::MobileLayoutConfiguration;
+                match m {
+                    MobileLayoutConfiguration::Web => ProtoMobileLayout::Web as i32,
+                    MobileLayoutConfiguration::Always => ProtoMobileLayout::Always as i32,
+                    MobileLayoutConfiguration::Never => ProtoMobileLayout::Never as i32,
+                }
+            }),
+            mobile_threshold_cols: options.mobile_threshold_cols.map(|v| v as u32),
+            mobile_threshold_rows: options.mobile_threshold_rows.map(|v| v as u32),
+            pane_frame_style: options.pane_frame_style.map(|s| match s {
+                crate::input::options::PaneFrameStyle::Full => "full".to_owned(),
+                crate::input::options::PaneFrameStyle::Titles => "titles".to_owned(),
+                crate::input::options::PaneFrameStyle::None => "none".to_owned(),
+            }),
         }
     }
 }
@@ -744,8 +787,8 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Options>
         options: crate::client_server_contract::client_server_contract::Options,
     ) -> Result<Self> {
         use crate::client_server_contract::client_server_contract::{
-            Clipboard as ProtoClipboard, OnForceClose as ProtoOnForceClose,
-            WebSharing as ProtoWebSharing,
+            Clipboard as ProtoClipboard, MobileLayout as ProtoMobileLayout,
+            OnForceClose as ProtoOnForceClose, WebSharing as ProtoWebSharing,
         };
 
         Ok(Self {
@@ -764,6 +807,12 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Options>
             theme_dir: options.theme_dir.map(std::path::PathBuf::from),
             mouse_mode: options.mouse_mode,
             pane_frames: options.pane_frames,
+            pane_frame_style: options.pane_frame_style.as_deref().and_then(|s| match s {
+                "full" => Some(crate::input::options::PaneFrameStyle::Full),
+                "titles" => Some(crate::input::options::PaneFrameStyle::Titles),
+                "none" => Some(crate::input::options::PaneFrameStyle::None),
+                _ => None,
+            }),
             mirror_session: options.mirror_session,
             on_force_close: options
                 .on_force_close
@@ -811,9 +860,11 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Options>
                 })
                 .transpose()?,
             stacked_resize: options.stacked_resize,
+            stacked_pane_list: options.stacked_pane_list,
             show_startup_tips: options.show_startup_tips,
             show_release_notes: options.show_release_notes,
             advanced_mouse_actions: options.advanced_mouse_actions,
+            mouse_scroll_resize: options.mouse_scroll_resize,
             mouse_hover_effects: options.mouse_hover_effects,
             web_server_ip: options
                 .web_server_ip
@@ -829,6 +880,23 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Options>
             visual_bell: options.visual_bell,
             focus_follows_mouse: options.focus_follows_mouse,
             mouse_click_through: options.mouse_click_through,
+            mobile_layout: options
+                .mobile_layout
+                .map(|m| match ProtoMobileLayout::from_i32(m) {
+                    Some(ProtoMobileLayout::Web) => {
+                        Ok(crate::input::options::MobileLayoutConfiguration::Web)
+                    },
+                    Some(ProtoMobileLayout::Always) => {
+                        Ok(crate::input::options::MobileLayoutConfiguration::Always)
+                    },
+                    Some(ProtoMobileLayout::Never) => {
+                        Ok(crate::input::options::MobileLayoutConfiguration::Never)
+                    },
+                    _ => Err(anyhow!("Invalid MobileLayout value: {}", m)),
+                })
+                .transpose()?,
+            mobile_threshold_cols: options.mobile_threshold_cols.map(|v| v as u16),
+            mobile_threshold_rows: options.mobile_threshold_rows.map(|v| v as u16),
         })
     }
 }
@@ -864,6 +932,7 @@ impl From<crate::input::actions::Action>
             EditFileAction,
             EditScrollbackAction,
             EditScrollbackByPaneIdAction,
+            FocusLastPaneAction,
             FocusNextPaneAction,
             FocusPaneByPaneIdAction,
             FocusPluginPaneWithIdAction,
@@ -947,6 +1016,7 @@ impl From<crate::input::actions::Action>
             SetLightThemeAction,
             SetPaneBorderlessAction,
             SetPaneColorAction,
+            SetPaneFrameStyleAction,
             ShowFloatingPanesAction,
             SkipConfirmAction,
             StackPanesAction,
@@ -1039,6 +1109,9 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::FocusPreviousPane => {
                 ActionType::FocusPreviousPane(FocusPreviousPaneAction {})
             },
+            crate::input::actions::Action::FocusLastPane => {
+                ActionType::FocusLastPane(FocusLastPaneAction {})
+            },
             crate::input::actions::Action::SwitchFocus => {
                 ActionType::SwitchFocus(SwitchFocusAction {})
             },
@@ -1122,6 +1195,16 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::TogglePaneFrames => {
                 ActionType::TogglePaneFrames(TogglePaneFramesAction {})
             },
+            crate::input::actions::Action::SetPaneFrameStyle(style) => {
+                let style = match style {
+                    crate::input::options::PaneFrameStyle::Full => "full",
+                    crate::input::options::PaneFrameStyle::Titles => "titles",
+                    crate::input::options::PaneFrameStyle::None => "none",
+                };
+                ActionType::SetPaneFrameStyle(SetPaneFrameStyleAction {
+                    style: style.to_owned(),
+                })
+            },
             crate::input::actions::Action::ToggleActiveSyncTab => {
                 ActionType::ToggleActiveSyncTab(ToggleActiveSyncTabAction {})
             },
@@ -1144,6 +1227,7 @@ impl From<crate::input::actions::Action>
                 start_suppressed,
                 coordinates,
                 near_current_pane,
+                no_focus,
                 tab_id,
                 ..
             } => ActionType::EditFile(EditFileAction {
@@ -1156,12 +1240,14 @@ impl From<crate::input::actions::Action>
                 coordinates: coordinates.map(|c| c.into()),
                 near_current_pane,
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::NewFloatingPane {
                 command,
                 pane_name,
                 coordinates,
                 near_current_pane,
+                no_focus,
                 tab_id,
                 ..
             } => ActionType::NewFloatingPane(NewFloatingPaneAction {
@@ -1170,12 +1256,14 @@ impl From<crate::input::actions::Action>
                 coordinates: coordinates.map(|c| c.into()),
                 near_current_pane,
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::NewTiledPane {
                 direction,
                 command,
                 pane_name,
                 near_current_pane,
+                no_focus,
                 borderless,
                 tab_id,
                 ..
@@ -1186,11 +1274,13 @@ impl From<crate::input::actions::Action>
                 near_current_pane,
                 borderless,
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::NewInPlacePane {
                 command,
                 pane_name,
                 near_current_pane,
+                no_focus,
                 pane_id_to_replace,
                 close_replaced_pane,
                 tab_id,
@@ -1202,11 +1292,13 @@ impl From<crate::input::actions::Action>
                 pane_id_to_replace: pane_id_to_replace.and_then(|p| p.try_into().ok()),
                 close_replaced_pane,
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::NewStackedPane {
                 command,
                 pane_name,
                 near_current_pane,
+                no_focus,
                 tab_id,
                 ..
             } => ActionType::NewStackedPane(NewStackedPaneAction {
@@ -1214,6 +1306,7 @@ impl From<crate::input::actions::Action>
                 pane_name,
                 near_current_pane,
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::NewBlockingPane {
                 placement,
@@ -1221,6 +1314,7 @@ impl From<crate::input::actions::Action>
                 command,
                 unblock_condition,
                 near_current_pane,
+                no_focus,
                 tab_id,
                 ..
             } => ActionType::NewBlockingPane(NewBlockingPaneAction {
@@ -1230,6 +1324,7 @@ impl From<crate::input::actions::Action>
                 unblock_condition: unblock_condition.map(|c| unblock_condition_to_proto_i32(c)),
                 near_current_pane,
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::TogglePaneEmbedOrFloating => {
                 ActionType::TogglePaneEmbedOrFloating(TogglePaneEmbedOrFloatingAction {})
@@ -1322,9 +1417,11 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::Run {
                 command,
                 near_current_pane,
+                no_focus,
             } => ActionType::Run(RunAction {
                 command: Some(command.into()),
                 near_current_pane,
+                no_focus,
             }),
             crate::input::actions::Action::Detach => ActionType::Detach(DetachAction {}),
             crate::input::actions::Action::SetDarkTheme => {
@@ -1377,6 +1474,7 @@ impl From<crate::input::actions::Action>
                 close_replaced_pane,
                 skip_cache,
                 cwd,
+                no_focus,
                 tab_id,
                 ..
             } => ActionType::LaunchPlugin(LaunchPluginAction {
@@ -1387,6 +1485,7 @@ impl From<crate::input::actions::Action>
                 skip_cache,
                 cwd: cwd.map(|p| p.to_string_lossy().to_string()),
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::MouseEvent { event } => {
                 ActionType::MouseEvent(MouseEventAction {
@@ -1419,6 +1518,9 @@ impl From<crate::input::actions::Action>
             crate::input::actions::Action::ToggleMouseMode => {
                 ActionType::ToggleMouseMode(ToggleMouseModeAction {})
             },
+            crate::input::actions::Action::ToggleMobileMode => ActionType::ToggleMobileMode(
+                crate::client_server_contract::client_server_contract::ToggleMobileModeAction {},
+            ),
             crate::input::actions::Action::PreviousSwapLayout => {
                 ActionType::PreviousSwapLayout(PreviousSwapLayoutAction {})
             },
@@ -1444,6 +1546,7 @@ impl From<crate::input::actions::Action>
                 pane_name,
                 skip_cache,
                 cwd,
+                no_focus,
                 tab_id,
                 ..
             } => ActionType::NewTiledPluginPane(NewTiledPluginPaneAction {
@@ -1452,6 +1555,7 @@ impl From<crate::input::actions::Action>
                 skip_cache,
                 cwd: cwd.map(|p| p.to_string_lossy().to_string()),
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::NewFloatingPluginPane {
                 plugin,
@@ -1459,6 +1563,7 @@ impl From<crate::input::actions::Action>
                 skip_cache,
                 cwd,
                 coordinates,
+                no_focus,
                 tab_id,
                 ..
             } => ActionType::NewFloatingPluginPane(NewFloatingPluginPaneAction {
@@ -1468,12 +1573,14 @@ impl From<crate::input::actions::Action>
                 cwd: cwd.map(|p| p.to_string_lossy().to_string()),
                 coordinates: coordinates.map(|c| c.into()),
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::NewInPlacePluginPane {
                 plugin,
                 pane_name,
                 skip_cache,
                 close_replaced_pane,
+                no_focus,
                 tab_id,
                 ..
             } => ActionType::NewInPlacePluginPane(NewInPlacePluginPaneAction {
@@ -1482,6 +1589,7 @@ impl From<crate::input::actions::Action>
                 skip_cache,
                 close_replaced_pane,
                 tab_id: tab_id.map(|t| t as u32),
+                no_focus,
             }),
             crate::input::actions::Action::StartOrReloadPlugin { plugin } => {
                 ActionType::StartOrReloadPlugin(StartOrReloadPluginAction {
@@ -1907,6 +2015,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
             ActionType::FocusPreviousPane(_) => {
                 Ok(crate::input::actions::Action::FocusPreviousPane)
             },
+            ActionType::FocusLastPane(_) => Ok(crate::input::actions::Action::FocusLastPane),
             ActionType::SwitchFocus(_) => Ok(crate::input::actions::Action::SwitchFocus),
             ActionType::MoveFocus(move_focus_action) => {
                 Ok(crate::input::actions::Action::MoveFocus {
@@ -1978,6 +2087,13 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                 Ok(crate::input::actions::Action::ToggleFocusFullscreen)
             },
             ActionType::TogglePaneFrames(_) => Ok(crate::input::actions::Action::TogglePaneFrames),
+            ActionType::SetPaneFrameStyle(set_pane_frame_style_action) => {
+                let style = crate::input::options::PaneFrameStyle::from_str(
+                    &set_pane_frame_style_action.style,
+                )
+                .map_err(|e| anyhow!("{}", e))?;
+                Ok(crate::input::actions::Action::SetPaneFrameStyle(style))
+            },
             ActionType::ToggleActiveSyncTab(_) => {
                 Ok(crate::input::actions::Action::ToggleActiveSyncTab)
             },
@@ -2007,6 +2123,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     .map(|c| c.try_into())
                     .transpose()?,
                 near_current_pane: edit_file_action.near_current_pane,
+                no_focus: edit_file_action.no_focus,
                 tab_id: edit_file_action.tab_id.map(|t| t as usize),
             }),
             ActionType::NewFloatingPane(new_floating_action) => {
@@ -2021,6 +2138,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                         .map(|c| c.try_into())
                         .transpose()?,
                     near_current_pane: new_floating_action.near_current_pane,
+                    no_focus: new_floating_action.no_focus,
                     tab_id: new_floating_action.tab_id.map(|t| t as usize),
                 })
             },
@@ -2033,6 +2151,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     command: new_tiled_action.command.map(|c| c.try_into()).transpose()?,
                     pane_name: new_tiled_action.pane_name,
                     near_current_pane: new_tiled_action.near_current_pane,
+                    no_focus: new_tiled_action.no_focus,
                     borderless: new_tiled_action.borderless,
                     tab_id: new_tiled_action.tab_id.map(|t| t as usize),
                 })
@@ -2045,6 +2164,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                         .transpose()?,
                     pane_name: new_in_place_action.pane_name,
                     near_current_pane: new_in_place_action.near_current_pane,
+                    no_focus: new_in_place_action.no_focus,
                     pane_id_to_replace: new_in_place_action
                         .pane_id_to_replace
                         .and_then(|p| p.try_into().ok()),
@@ -2060,6 +2180,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                         .transpose()?,
                     pane_name: new_stacked_action.pane_name,
                     near_current_pane: new_stacked_action.near_current_pane,
+                    no_focus: new_stacked_action.no_focus,
                     tab_id: new_stacked_action.tab_id.map(|t| t as usize),
                 })
             },
@@ -2079,6 +2200,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                         .map(|c| proto_i32_to_unblock_condition(c))
                         .transpose()?,
                     near_current_pane: new_blocking_action.near_current_pane,
+                    no_focus: new_blocking_action.no_focus,
                     tab_id: new_blocking_action.tab_id.map(|t| t as usize),
                 })
             },
@@ -2195,6 +2317,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     .ok_or_else(|| anyhow!("Run missing command"))?
                     .try_into()?,
                 near_current_pane: run_action.near_current_pane,
+                no_focus: run_action.no_focus,
             }),
             ActionType::Detach(_) => Ok(crate::input::actions::Action::Detach),
             ActionType::SetDarkTheme(_) => Ok(crate::input::actions::Action::SetDarkTheme),
@@ -2240,6 +2363,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     close_replaced_pane: launch_plugin_action.close_replaced_pane,
                     skip_cache: launch_plugin_action.skip_cache,
                     cwd: launch_plugin_action.cwd.map(PathBuf::from),
+                    no_focus: launch_plugin_action.no_focus,
                     tab_id: launch_plugin_action.tab_id.map(|t| t as usize),
                 })
             },
@@ -2284,6 +2408,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                 })
             },
             ActionType::ToggleMouseMode(_) => Ok(crate::input::actions::Action::ToggleMouseMode),
+            ActionType::ToggleMobileMode(_) => Ok(crate::input::actions::Action::ToggleMobileMode),
             ActionType::PreviousSwapLayout(_) => {
                 Ok(crate::input::actions::Action::PreviousSwapLayout)
             },
@@ -2312,6 +2437,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     pane_name: new_tiled_plugin_action.pane_name,
                     skip_cache: new_tiled_plugin_action.skip_cache,
                     cwd: new_tiled_plugin_action.cwd.map(PathBuf::from),
+                    no_focus: new_tiled_plugin_action.no_focus,
                     tab_id: new_tiled_plugin_action.tab_id.map(|t| t as usize),
                 })
             },
@@ -2328,6 +2454,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                         .coordinates
                         .map(|c| c.try_into())
                         .transpose()?,
+                    no_focus: new_floating_plugin_action.no_focus,
                     tab_id: new_floating_plugin_action.tab_id.map(|t| t as usize),
                 })
             },
@@ -2340,6 +2467,7 @@ impl TryFrom<crate::client_server_contract::client_server_contract::Action>
                     pane_name: new_in_place_plugin_action.pane_name,
                     skip_cache: new_in_place_plugin_action.skip_cache,
                     close_replaced_pane: new_in_place_plugin_action.close_replaced_pane,
+                    no_focus: new_in_place_plugin_action.no_focus,
                     tab_id: new_in_place_plugin_action.tab_id.map(|t| t as usize),
                 })
             },
@@ -3013,6 +3141,26 @@ impl TryFrom<ProtoExitReason> for ExitReason {
     }
 }
 
+impl From<ResizeCause> for ProtoResizeCause {
+    fn from(cause: ResizeCause) -> Self {
+        match cause {
+            ResizeCause::Viewport => ProtoResizeCause::Viewport,
+            ResizeCause::RenderingPreference => ProtoResizeCause::RenderingPreference,
+            ResizeCause::SizeSettled => ProtoResizeCause::SizeSettled,
+        }
+    }
+}
+
+impl From<ProtoResizeCause> for ResizeCause {
+    fn from(cause: ProtoResizeCause) -> Self {
+        match cause {
+            ProtoResizeCause::Viewport => ResizeCause::Viewport,
+            ProtoResizeCause::RenderingPreference => ResizeCause::RenderingPreference,
+            ProtoResizeCause::SizeSettled => ResizeCause::SizeSettled,
+        }
+    }
+}
+
 impl From<HostTerminalThemeMode> for ProtoHostTerminalThemeIndication {
     fn from(mode: HostTerminalThemeMode) -> Self {
         match mode {
@@ -3580,6 +3728,8 @@ impl From<crate::input::mouse::MouseEvent>
             middle: event.middle,
             wheel_up: event.wheel_up,
             wheel_down: event.wheel_down,
+            wheel_left: event.wheel_left,
+            wheel_right: event.wheel_right,
             shift: event.shift,
             alt: event.alt,
             ctrl: event.ctrl,
@@ -4167,6 +4317,8 @@ impl TryFrom<crate::client_server_contract::client_server_contract::MouseEvent>
             middle: event.middle,
             wheel_up: event.wheel_up,
             wheel_down: event.wheel_down,
+            wheel_left: event.wheel_left,
+            wheel_right: event.wheel_right,
             shift: event.shift,
             alt: event.alt,
             ctrl: event.ctrl,

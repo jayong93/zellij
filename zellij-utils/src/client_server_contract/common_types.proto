@@ -277,6 +277,9 @@ message Action {
     SetDarkThemeAction set_dark_theme = 137;
     SetLightThemeAction set_light_theme = 138;
     ToggleThemeAction toggle_theme = 139;
+    ToggleMobileModeAction toggle_mobile_mode = 140;
+    FocusLastPaneAction focus_last_pane = 141;
+    SetPaneFrameStyleAction set_pane_frame_style = 142;
   }
 }
 
@@ -286,6 +289,7 @@ message Action {
 message QuitAction {}
 message FocusNextPaneAction {}
 message FocusPreviousPaneAction {}
+message FocusLastPaneAction {}
 message SwitchFocusAction {}
 message MovePaneBackwardsAction {}
 message ClearScreenAction {}
@@ -304,6 +308,9 @@ message HalfPageScrollUpAction {}
 message HalfPageScrollDownAction {}
 message ToggleFocusFullscreenAction {}
 message TogglePaneFramesAction {}
+message SetPaneFrameStyleAction {
+  string style = 1;
+}
 message ToggleActiveSyncTabAction {}
 message TogglePaneEmbedOrFloatingAction {}
 message ToggleFloatingPanesAction {}
@@ -332,6 +339,7 @@ message CopyAction {}
 message ConfirmAction {}
 message DenyAction {}
 message ToggleMouseModeAction {}
+message ToggleMobileModeAction {}
 message PreviousSwapLayoutAction {}
 message NextSwapLayoutAction {}
 message TabLayoutInfo {
@@ -461,6 +469,7 @@ message EditFileAction {
   bool near_current_pane = 7;
   bool close_replaced_pane = 8;
   optional uint32 tab_id = 9;
+  bool no_focus = 10;
 }
 
 message NewFloatingPaneAction {
@@ -469,6 +478,7 @@ message NewFloatingPaneAction {
   optional FloatingPaneCoordinates coordinates = 3;
   bool near_current_pane = 7;
   optional uint32 tab_id = 8;
+  bool no_focus = 9;
 }
 
 message NewTiledPaneAction {
@@ -478,6 +488,7 @@ message NewTiledPaneAction {
   bool near_current_pane = 7;
   optional bool borderless = 8;
   optional uint32 tab_id = 9;
+  bool no_focus = 10;
 }
 
 message NewInPlacePaneAction {
@@ -487,6 +498,7 @@ message NewInPlacePaneAction {
   optional PaneId pane_id_to_replace = 4;
   bool close_replaced_pane = 5;
   optional uint32 tab_id = 6;
+  bool no_focus = 7;
 }
 
 message NewStackedPaneAction {
@@ -494,6 +506,7 @@ message NewStackedPaneAction {
   optional string pane_name = 2;
   bool near_current_pane = 3;
   optional uint32 tab_id = 4;
+  bool no_focus = 5;
 }
 
 message NewBlockingPaneAction {
@@ -503,6 +516,7 @@ message NewBlockingPaneAction {
   optional UnblockCondition unblock_condition = 4;
   bool near_current_pane = 5;
   optional uint32 tab_id = 6;
+  bool no_focus = 7;
 }
 
 message PaneNameInputAction {
@@ -541,6 +555,7 @@ message MoveTabAction {
 message RunAction {
   RunCommandAction command = 1;
   bool near_current_pane = 2;
+  bool no_focus = 3;
 }
 
 message LaunchOrFocusPluginAction {
@@ -561,6 +576,7 @@ message LaunchPluginAction {
   optional string cwd = 5;
   bool close_replaced_pane = 6;
   optional uint32 tab_id = 7;
+  bool no_focus = 8;
 }
 
 message MouseEventAction {
@@ -589,6 +605,7 @@ message NewTiledPluginPaneAction {
   bool skip_cache = 3;
   optional string cwd = 4;
   optional uint32 tab_id = 5;
+  bool no_focus = 6;
 }
 
 message NewFloatingPluginPaneAction {
@@ -598,6 +615,7 @@ message NewFloatingPluginPaneAction {
   optional string cwd = 4;
   optional FloatingPaneCoordinates coordinates = 5;
   optional uint32 tab_id = 6;
+  bool no_focus = 7;
 }
 
 message NewInPlacePluginPaneAction {
@@ -606,6 +624,7 @@ message NewInPlacePluginPaneAction {
   bool skip_cache = 3;
   bool close_replaced_pane = 4;
   optional uint32 tab_id = 5;
+  bool no_focus = 6;
 }
 
 message StartOrReloadPluginAction {
@@ -1012,6 +1031,8 @@ message MouseEvent {
   bool alt = 8;
   bool ctrl = 9;
   Position position = 10;
+  bool wheel_left = 11;
+  bool wheel_right = 12;
 }
 
 enum MouseEventType {
@@ -1160,6 +1181,7 @@ message Options {
   optional bool show_startup_tips = 31;
   optional bool show_release_notes = 32;
   optional bool advanced_mouse_actions = 33;
+  optional bool mouse_scroll_resize = 53;
   optional string web_server_ip = 34;
   optional uint32 web_server_port = 35;
   optional string web_server_cert = 36;
@@ -1174,6 +1196,11 @@ message Options {
   optional bool mouse_click_through = 45;
   optional string theme_dark = 46;
   optional string theme_light = 47;
+  optional MobileLayout mobile_layout = 48;
+  optional uint32 mobile_threshold_cols = 49;
+  optional uint32 mobile_threshold_rows = 50;
+  optional string pane_frame_style = 51;
+  optional bool stacked_pane_list = 52;
 }
 
 enum OnForceClose {
@@ -1199,6 +1226,13 @@ enum WebSharing {
   WEB_SHARING_ON = 1;
   WEB_SHARING_OFF = 2;
   WEB_SHARING_DISABLED = 3;
+}
+
+enum MobileLayout {
+  MOBILE_LAYOUT_UNSPECIFIED = 0;
+  MOBILE_LAYOUT_WEB = 1;
+  MOBILE_LAYOUT_ALWAYS = 2;
+  MOBILE_LAYOUT_NEVER = 3;
 }
 
 // Pane-targeting action messages

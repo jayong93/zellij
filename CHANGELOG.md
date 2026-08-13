@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
+* feat: allow tabs to have different sizes if clients aren't focused on the same one (https://github.com/zellij-org/zellij/pull/5133)
+* feat: PWA support for the web client (manifest + icons + iOS meta tags) so the page can be installed as a standalone app (https://github.com/zellij-org/zellij/pull/5184)
+* feat: mobile UI (https://github.com/zellij-org/zellij/pull/5241)
+* chore: new integration testing infra (https://github.com/zellij-org/zellij/pull/5269)
+* feat: FocusLastPane bindable action (https://github.com/zellij-org/zellij/pull/4241 and https://github.com/zellij-org/zellij/pull/5344)
+* fix: live reload on theme dir changes (https://github.com/zellij-org/zellij/pull/5135)
+* feat: new title-frames UI (https://github.com/zellij-org/zellij/pull/5318)
+* chore: upgrade wasmi to 1.1.0 (https://github.com/zellij-org/zellij/pull/5319)
+* fix: fragmented STDIN causing "garbage" input on slow SSH connections (https://github.com/zellij-org/zellij/pull/5320)
+* feat: stacked lists - new stack UI (https://github.com/zellij-org/zellij/pull/5331, https://github.com/zellij-org/zellij/pull/5337 and https://github.com/zellij-org/zellij/pull/5342)
+* fix: more verbose startup errors (https://github.com/zellij-org/zellij/pull/5334)
+* fix(windows): route Windows Terminal through the VT input path (https://github.com/zellij-org/zellij/pull/5335)
+* fix(windows): backslashes dropped when quoting arguments passed to spawned processes (https://github.com/zellij-org/zellij/pull/5336)
+* fix: occasional high resource utilization and sluggishness on machines with tens of thousands of concurent processes (https://github.com/zellij-org/zellij/pull/5324)
+* feat: allow opening panes/tabs from the CLI without changing focus (https://github.com/zellij-org/zellij/pull/5346)
+* feat: allow binding `SetDarkTheme`, `SetLightTheme` and `ToggleTheme` as direct keybinding actions (https://github.com/zellij-org/zellij/pull/5302)
+* feat: allow disabling ctrl-mouse-scroll to resize panes (https://github.com/zellij-org/zellij/pull/5283)
+* fix: scrolling region line wrap behavior at bottom edge (https://github.com/zellij-org/zellij/pull/5357)
+
+## [0.44.3] - 2026-05-13
+* fix(windows): bump windows-sys to 0.59 to align manifest with code, fixing source builds via `cargo install`/`cargo binstall` (https://github.com/zellij-org/zellij/pull/5139)
+* fix: deadlock with --blocking panes (https://github.com/zellij-org/zellij/pull/5152)
+* fix: occasional stall before prompt/program-run (https://github.com/zellij-org/zellij/pull/5149, https://github.com/zellij-org/zellij/pull/5156 and https://github.com/zellij-org/zellij/pull/5163)
+* fix: regression with ESC+mouse hold (https://github.com/zellij-org/zellij/pull/5157)
+* fix: close session-manager instead of hiding to avoid confusion (https://github.com/zellij-org/zellij/pull/5055)
+* fix: tighten permissions around the `OpenCommandInNewTab` and `OpenEditorPaneInNewTab` plugin commands (https://github.com/zellij-org/zellij/pull/5143)
+* fix: UI feedback for deleting sessions through the session-manager (https://github.com/zellij-org/zellij/pull/5160)
+* fix: clear bell notification also when focusing pane with the mouse (https://github.com/zellij-org/zellij/pull/5161)
 
 ## [0.44.2] - 2026-05-05
 * fix: idle CPU + disk i/o, CommandChanged plugin Event, GetSessionList plugin command (https://github.com/zellij-org/zellij/pull/5063)

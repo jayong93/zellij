@@ -13,9 +13,12 @@ use crate::input::layout::{
     TiledPaneLayout,
 };
 use crate::input::mouse::{MouseEvent, MouseEventType};
-use crate::input::options::{Clipboard, OnForceClose, Options};
+use crate::input::options::{
+    Clipboard, MobileLayoutConfiguration, OnForceClose, Options, PaneFrameStyle,
+};
 use crate::ipc::{
-    ClientToServerMsg, ColorRegister, ExitReason, PaneReference, PixelDimensions, ServerToClientMsg,
+    ClientToServerMsg, ColorRegister, ExitReason, PaneReference, PixelDimensions, ResizeCause,
+    ServerToClientMsg,
 };
 use crate::pane_size::{Size, SizeInPixels};
 use crate::position::Position;
@@ -24,12 +27,6 @@ use std::path::PathBuf;
 
 #[test]
 fn server_client_contract() {
-    // here we test all possible values of each of the nested types in the server/client contract
-    // in the context of its message.
-    //
-    // we do a "roundtrip" test, meaning we take each message, encode it to protobuf bytes and
-    // decode it back to its rust type and then assert its equality with the original type to make
-    // sure they are identical and did not lose any information
     test_client_messages();
     test_server_messages();
 }
@@ -378,12 +375,18 @@ fn test_client_messages() {
     });
     test_client_roundtrip!(ClientToServerMsg::TerminalResize {
         new_size: Size { cols: 80, rows: 24 },
+        cause: ResizeCause::Viewport,
     });
     test_client_roundtrip!(ClientToServerMsg::TerminalResize {
         new_size: Size {
             cols: 200,
             rows: 50
         },
+        cause: ResizeCause::Viewport,
+    });
+    test_client_roundtrip!(ClientToServerMsg::TerminalResize {
+        new_size: Size { cols: 40, rows: 38 },
+        cause: ResizeCause::RenderingPreference,
     });
     test_client_roundtrip!(ClientToServerMsg::FirstClientConnected {
         cli_assets: CliAssets::default(),
@@ -443,6 +446,7 @@ fn test_client_messages() {
                 theme_dir: Some(PathBuf::from("theme_dir")),
                 mouse_mode: Some(true),
                 pane_frames: Some(true),
+                pane_frame_style: Some(PaneFrameStyle::Full),
                 mirror_session: Some(true),
                 on_force_close: Some(OnForceClose::Quit),
                 scroll_buffer_size: Some(100000),
@@ -464,9 +468,11 @@ fn test_client_messages() {
                 web_server: Some(true),
                 web_sharing: Some(WebSharing::On),
                 stacked_resize: Some(true),
+                stacked_pane_list: Some(true),
                 show_startup_tips: Some(true),
                 show_release_notes: Some(true),
                 advanced_mouse_actions: Some(true),
+                mouse_scroll_resize: Some(true),
                 web_server_ip: Some("1.1.1.1".parse().unwrap()),
                 web_server_port: Some(8080),
                 web_server_cert: Some(PathBuf::from("web_server_cert")),
@@ -478,6 +484,9 @@ fn test_client_messages() {
                 visual_bell: Some(true),
                 focus_follows_mouse: Some(false),
                 mouse_click_through: Some(false),
+                mobile_layout: Some(MobileLayoutConfiguration::Always),
+                mobile_threshold_cols: Some(72),
+                mobile_threshold_rows: Some(40),
             }),
             layout: None,
             terminal_window_size: Size { rows: 80, cols: 42 },
@@ -670,7 +679,6 @@ fn test_client_messages() {
         is_web_client: true,
     });
     test_client_roundtrip!(ClientToServerMsg::AttachClient {
-        // cli_assets tested extensively ijn FirstClientConnected, we can skip it here
         cli_assets: CliAssets::default(),
         tab_position_to_focus: None,
         pane_to_focus: None,
@@ -725,7 +733,6 @@ fn test_client_messages() {
     });
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::Write {
-            // KeyWithModifier is tested extensively in the Key ClientToServerMsg
             key_with_modifier: Some(KeyWithModifier::new(BareKey::Char('a'))),
             bytes: "a".as_bytes().to_vec(),
             is_kitty_keyboard_protocol: true,
@@ -744,7 +751,6 @@ fn test_client_messages() {
     });
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::SwitchToMode {
-            // InputMode is tested extensively in the Options conversion tests above
             input_mode: InputMode::Locked,
         },
         terminal_id: Some(1),
@@ -753,7 +759,6 @@ fn test_client_messages() {
     });
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::SwitchModeForAllClients {
-            // InputMode is tested extensively in the Options conversion tests above
             input_mode: InputMode::Locked,
         },
         terminal_id: Some(1),
@@ -834,7 +839,6 @@ fn test_client_messages() {
     });
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::MoveFocus {
-            // Direction is tested extensively elsewhere
             direction: Direction::Up,
         },
         terminal_id: Some(1),
@@ -1056,6 +1060,7 @@ fn test_client_messages() {
             start_suppressed: false,
             coordinates: None,
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1081,6 +1086,7 @@ fn test_client_messages() {
             start_suppressed: false,
             coordinates: None,
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1106,6 +1112,7 @@ fn test_client_messages() {
             start_suppressed: false,
             coordinates: None,
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1131,6 +1138,7 @@ fn test_client_messages() {
             start_suppressed: true,
             coordinates: FloatingPaneCoordinates::new(None, None, None, None, None, Some(false)),
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1163,6 +1171,7 @@ fn test_client_messages() {
                 Some(false),
             ),
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1195,6 +1204,7 @@ fn test_client_messages() {
                 Some(false),
             ),
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1227,6 +1237,7 @@ fn test_client_messages() {
                 Some(false),
             ),
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1259,6 +1270,7 @@ fn test_client_messages() {
                 Some(false)
             ),
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1271,6 +1283,7 @@ fn test_client_messages() {
             pane_name: None,
             coordinates: None,
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1299,6 +1312,7 @@ fn test_client_messages() {
                 Some(false),
             ),
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1331,6 +1345,7 @@ fn test_client_messages() {
                 Some(false),
             ),
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1343,6 +1358,7 @@ fn test_client_messages() {
             direction: None,
             pane_name: None,
             near_current_pane: false,
+            no_focus: false,
             borderless: None,
             tab_id: None,
         },
@@ -1369,6 +1385,7 @@ fn test_client_messages() {
             direction: Some(Direction::Right),
             pane_name: Some("my_pane_name".to_owned()),
             near_current_pane: false,
+            no_focus: false,
             borderless: Some(true),
             tab_id: None,
         },
@@ -1394,6 +1411,7 @@ fn test_client_messages() {
             }),
             pane_name: Some("my_pane_name".to_owned()),
             near_current_pane: false,
+            no_focus: false,
             pane_id_to_replace: None,
             close_replaced_pane: false,
             tab_id: None,
@@ -1407,6 +1425,7 @@ fn test_client_messages() {
             command: None,
             pane_name: None,
             near_current_pane: false,
+            no_focus: false,
             pane_id_to_replace: None,
             close_replaced_pane: false,
             tab_id: None,
@@ -1433,6 +1452,7 @@ fn test_client_messages() {
             }),
             pane_name: Some("my_pane_name".to_owned()),
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -1444,6 +1464,7 @@ fn test_client_messages() {
             command: None,
             pane_name: None,
             near_current_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -2235,7 +2256,6 @@ fn test_client_messages() {
     });
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::Run {
-            // RunCommandAction serialization roundtrip is tested extensively upwards of here
             command: RunCommandAction {
                 command: PathBuf::from("/path/to/command"),
                 args: vec![],
@@ -2247,6 +2267,7 @@ fn test_client_messages() {
                 use_terminal_title: false,
             },
             near_current_pane: false,
+            no_focus: false,
         },
         terminal_id: Some(1),
         client_id: Some(100),
@@ -2259,8 +2280,25 @@ fn test_client_messages() {
         is_cli_client: true,
     });
     test_client_roundtrip!(ClientToServerMsg::Action {
+        action: Action::SetDarkTheme,
+        terminal_id: Some(1),
+        client_id: Some(100),
+        is_cli_client: true,
+    });
+    test_client_roundtrip!(ClientToServerMsg::Action {
+        action: Action::SetLightTheme,
+        terminal_id: Some(1),
+        client_id: Some(100),
+        is_cli_client: true,
+    });
+    test_client_roundtrip!(ClientToServerMsg::Action {
+        action: Action::ToggleTheme,
+        terminal_id: Some(1),
+        client_id: Some(100),
+        is_cli_client: true,
+    });
+    test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::LaunchOrFocusPlugin {
-            // RunPluginOrAlias serialization roundtrip is tested extensively upwards
             plugin: RunPluginOrAlias::RunPlugin(RunPlugin::default()),
             should_float: true,
             move_to_focused_tab: true,
@@ -2275,7 +2313,6 @@ fn test_client_messages() {
     });
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::LaunchOrFocusPlugin {
-            // RunPluginOrAlias serialization roundtrip is tested extensively upwards
             plugin: RunPluginOrAlias::Alias(PluginAlias::default()),
             should_float: false,
             move_to_focused_tab: false,
@@ -2290,13 +2327,13 @@ fn test_client_messages() {
     });
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::LaunchPlugin {
-            // RunPluginOrAlias serialization roundtrip is tested extensively upwards
             plugin: RunPluginOrAlias::RunPlugin(RunPlugin::default()),
             should_float: true,
             should_open_in_place: true,
             close_replaced_pane: false,
             skip_cache: true,
             cwd: None,
+            no_focus: true,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -2305,13 +2342,13 @@ fn test_client_messages() {
     });
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::LaunchPlugin {
-            // RunPluginOrAlias serialization roundtrip is tested extensively upwards
             plugin: RunPluginOrAlias::Alias(PluginAlias::default()),
             should_float: false,
             should_open_in_place: false,
             close_replaced_pane: false,
             skip_cache: false,
             cwd: Some(PathBuf::from("/path/to/cwd")),
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -2327,6 +2364,8 @@ fn test_client_messages() {
                 middle: true,
                 wheel_up: true,
                 wheel_down: true,
+                wheel_left: true,
+                wheel_right: true,
                 shift: true,
                 alt: true,
                 ctrl: true,
@@ -2346,6 +2385,8 @@ fn test_client_messages() {
                 middle: true,
                 wheel_up: true,
                 wheel_down: true,
+                wheel_left: true,
+                wheel_right: true,
                 shift: true,
                 alt: true,
                 ctrl: true,
@@ -2365,6 +2406,8 @@ fn test_client_messages() {
                 middle: true,
                 wheel_up: true,
                 wheel_down: true,
+                wheel_left: true,
+                wheel_right: true,
                 shift: true,
                 alt: true,
                 ctrl: true,
@@ -2479,6 +2522,7 @@ fn test_client_messages() {
             pane_name: Some("my_pane_name".to_owned()),
             skip_cache: false,
             cwd: Some(PathBuf::from("relative/path/to/cwd")),
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -2492,6 +2536,7 @@ fn test_client_messages() {
             skip_cache: true,
             cwd: Some(PathBuf::from("relative/path/to/cwd")),
             coordinates: None,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -2512,6 +2557,7 @@ fn test_client_messages() {
                 Some(true),
                 Some(false),
             ),
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
@@ -2524,19 +2570,20 @@ fn test_client_messages() {
             pane_name: Some("my_pane_name".to_owned()),
             skip_cache: true,
             close_replaced_pane: false,
+            no_focus: false,
             tab_id: None,
         },
         terminal_id: Some(1),
         client_id: Some(100),
         is_cli_client: true,
     });
-    // tab_id roundtrip tests - verify tab_id survives serialization
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::NewTiledPane {
             direction: Some(Direction::Right),
             command: None,
             pane_name: None,
             near_current_pane: false,
+            no_focus: false,
             borderless: None,
             tab_id: Some(3),
         },
@@ -2550,6 +2597,7 @@ fn test_client_messages() {
             pane_name: None,
             coordinates: None,
             near_current_pane: false,
+            no_focus: false,
             tab_id: Some(5),
         },
         terminal_id: Some(1),
@@ -2561,6 +2609,7 @@ fn test_client_messages() {
             command: None,
             pane_name: None,
             near_current_pane: false,
+            no_focus: false,
             tab_id: Some(2),
         },
         terminal_id: Some(1),
@@ -2577,6 +2626,7 @@ fn test_client_messages() {
             command: None,
             unblock_condition: None,
             near_current_pane: false,
+            no_focus: false,
             tab_id: Some(1),
         },
         terminal_id: Some(1),
@@ -2598,6 +2648,7 @@ fn test_client_messages() {
             start_suppressed: false,
             coordinates: None,
             near_current_pane: false,
+            no_focus: false,
             tab_id: Some(4),
         },
         terminal_id: Some(1),
@@ -2609,6 +2660,7 @@ fn test_client_messages() {
             command: None,
             pane_name: None,
             near_current_pane: false,
+            no_focus: false,
             pane_id_to_replace: None,
             close_replaced_pane: false,
             tab_id: Some(7),
@@ -2639,6 +2691,7 @@ fn test_client_messages() {
             close_replaced_pane: false,
             skip_cache: false,
             cwd: None,
+            no_focus: false,
             tab_id: Some(6),
         },
         terminal_id: Some(1),
@@ -2651,6 +2704,7 @@ fn test_client_messages() {
             pane_name: None,
             skip_cache: false,
             cwd: None,
+            no_focus: false,
             tab_id: Some(1),
         },
         terminal_id: Some(1),
@@ -2664,6 +2718,7 @@ fn test_client_messages() {
             skip_cache: false,
             cwd: None,
             coordinates: None,
+            no_focus: false,
             tab_id: Some(3),
         },
         terminal_id: Some(1),
@@ -2676,6 +2731,7 @@ fn test_client_messages() {
             pane_name: None,
             skip_cache: false,
             close_replaced_pane: false,
+            no_focus: false,
             tab_id: Some(2),
         },
         terminal_id: Some(1),
@@ -3280,7 +3336,6 @@ fn test_client_messages() {
         scrollback: Some(0),
         ansi: true,
     });
-    // Pane-targeting roundtrips
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::ScrollUpByPaneId {
             pane_id: PaneId::Terminal(1),
@@ -3416,7 +3471,6 @@ fn test_client_messages() {
         client_id: Some(100),
         is_cli_client: true,
     });
-    // ANSI flag roundtrip tests
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::DumpScreen {
             file_path: Some("/path".to_owned()),
@@ -3500,7 +3554,6 @@ fn test_client_messages() {
         client_id: Some(100),
         is_cli_client: true,
     });
-    // Tab-targeting roundtrips
     test_client_roundtrip!(ClientToServerMsg::Action {
         action: Action::UndoRenameTabByTabId { id: 5 },
         terminal_id: Some(1),
@@ -3536,6 +3589,24 @@ fn test_client_messages() {
             id: 1,
             direction: Direction::Left,
         },
+        terminal_id: Some(1),
+        client_id: Some(100),
+        is_cli_client: true,
+    });
+    test_client_roundtrip!(ClientToServerMsg::Action {
+        action: Action::SetPaneFrameStyle(PaneFrameStyle::Full),
+        terminal_id: Some(1),
+        client_id: Some(100),
+        is_cli_client: true,
+    });
+    test_client_roundtrip!(ClientToServerMsg::Action {
+        action: Action::SetPaneFrameStyle(PaneFrameStyle::Titles),
+        terminal_id: Some(1),
+        client_id: Some(100),
+        is_cli_client: true,
+    });
+    test_client_roundtrip!(ClientToServerMsg::Action {
+        action: Action::SetPaneFrameStyle(PaneFrameStyle::None),
         terminal_id: Some(1),
         client_id: Some(100),
         is_cli_client: true,
@@ -3720,7 +3791,6 @@ fn test_server_messages() {
 
 #[test]
 fn set_pane_color_wire_roundtrip() {
-    // Test actual byte-level encode/decode, not just struct conversion
     use prost::Message;
 
     let original = ClientToServerMsg::Action {
@@ -3734,21 +3804,17 @@ fn set_pane_color_wire_roundtrip() {
         is_cli_client: true,
     };
 
-    // Rust -> proto struct
     let proto: crate::client_server_contract::client_server_contract::ClientToServerMsg =
         original.clone().into();
 
-    // proto struct -> bytes (what goes over the wire)
     let bytes = proto.encode_to_vec();
 
-    // bytes -> proto struct (what the server does)
     let decoded_proto =
         crate::client_server_contract::client_server_contract::ClientToServerMsg::decode(
             &bytes[..],
         )
         .expect("Failed to decode protobuf bytes");
 
-    // proto struct -> Rust
     let roundtrip: ClientToServerMsg = decoded_proto
         .try_into()
         .expect("Failed to convert decoded protobuf back to Rust");
@@ -3782,14 +3848,12 @@ fn rename_active_pane_wire_roundtrip() {
     let proto: crate::client_server_contract::client_server_contract::ClientToServerMsg =
         original.clone().into();
 
-    // proto struct → bytes → proto struct (the actual wire path)
     let mut buf = Vec::new();
     proto.encode(&mut buf).expect("Failed to encode protobuf");
     let decoded =
         crate::client_server_contract::client_server_contract::ClientToServerMsg::decode(&buf[..])
             .expect("Failed to decode protobuf bytes");
 
-    // proto struct → Rust
     let roundtrip: ClientToServerMsg = decoded
         .try_into()
         .expect("Failed to convert decoded protobuf back to Rust");

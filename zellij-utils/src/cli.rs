@@ -2,7 +2,10 @@ use crate::data::{Direction, InputMode, Resize, UnblockCondition};
 use crate::setup::Setup;
 use crate::{
     consts::{ZELLIJ_CONFIG_DIR_ENV, ZELLIJ_CONFIG_FILE_ENV},
-    input::{layout::PluginUserConfiguration, options::Options},
+    input::{
+        layout::PluginUserConfiguration,
+        options::{Options, PaneFrameStyle},
+    },
 };
 use clap::{ArgEnum, Args, Parser, Subcommand};
 use serde::{Deserialize, Serialize};
@@ -517,6 +520,11 @@ pub enum Sessions {
         /// if set, will open the pane near the current one rather than following the user's focus
         #[clap(long)]
         near_current_pane: bool,
+        #[clap(
+            long,
+            help = "if set, will open the pane without changing the focus of any client, placing it relative to the pane the command was issued from"
+        )]
+        no_focus: bool,
         /// start this pane without a border (warning: will make it impossible to move with the
         /// mouse)
         #[clap(short, long, value_parser)]
@@ -585,6 +593,11 @@ pub enum Sessions {
         /// Whether to pin a floating pane so that it is always on top
         #[clap(long, requires("floating"))]
         pinned: Option<bool>,
+        #[clap(
+            long,
+            help = "if set, will open the plugin pane without changing the focus of any client, placing it relative to the pane the command was issued from"
+        )]
+        no_focus: bool,
         /// start this pane without a border (warning: will make it impossible to move with the
         /// mouse)
         #[clap(short, long, value_parser)]
@@ -654,6 +667,11 @@ pub enum Sessions {
         /// if set, will open the pane near the current one rather than following the user's focus
         #[clap(long)]
         near_current_pane: bool,
+        #[clap(
+            long,
+            help = "if set, will open the pane without changing the focus of any client, placing it relative to the pane the command was issued from"
+        )]
+        no_focus: bool,
         /// start this pane without a border (warning: will make it impossible to move with the
         /// mouse)
         #[clap(short, long, value_parser)]
@@ -765,6 +783,8 @@ pub enum CliAction {
         /// The pane_id of the pane, eg. terminal_1, plugin_2 or 3
         pane_id: String,
     },
+    /// Change focus to the last focused frame
+    FocusLastPane,
     /// Move the focused pane in the specified direction. [right|left|up|down]
     MoveFocus {
         direction: Direction,
@@ -882,6 +902,10 @@ pub enum CliAction {
     },
     /// Toggle frames around panes in the UI
     TogglePaneFrames,
+    SetPaneFrameStyle {
+        #[clap(arg_enum, value_parser)]
+        style: PaneFrameStyle,
+    },
     /// Toggle between sending text commands to all panes on the current tab and normal mode.
     ToggleActiveSyncTab {
         /// Target a specific tab by ID
@@ -931,6 +955,16 @@ pub enum CliAction {
             requires("in-place")
         )]
         close_replaced_pane: bool,
+
+        /// The pane to replace when opening in place, eg. terminal_1, plugin_2 or 3 (only
+        /// effective with --in-place; defaults to the focused pane)
+        #[clap(
+            long,
+            value_parser,
+            requires("in-place"),
+            conflicts_with("near-current-pane")
+        )]
+        pane_id: Option<String>,
 
         /// Name of the new pane
         #[clap(short, long, value_parser)]
@@ -1031,6 +1065,11 @@ pub enum CliAction {
         /// if set, will open the pane near the current one rather than following the user's focus
         #[clap(long)]
         near_current_pane: bool,
+        #[clap(
+            long,
+            help = "if set, will open the pane without changing the focus of any client, placing it relative to the pane the command was issued from"
+        )]
+        no_focus: bool,
         /// start this pane without a border (warning: will make it impossible to move with the
         /// mouse)
         #[clap(long, value_parser)]
@@ -1104,6 +1143,11 @@ pub enum CliAction {
         /// if set, will open the pane near the current one rather than following the user's focus
         #[clap(long)]
         near_current_pane: bool,
+        #[clap(
+            long,
+            help = "if set, will open the pane without changing the focus of any client, placing it relative to the pane the command was issued from"
+        )]
+        no_focus: bool,
         /// start this pane without a border (warning: will make it impossible to move with the
         /// mouse)
         #[clap(short, long, value_parser)]
@@ -1316,6 +1360,12 @@ pub enum CliAction {
             conflicts_with("block-until-exit-failure")
         )]
         block_until_exit: bool,
+
+        #[clap(
+            long,
+            help = "if set, will create the tab without changing the focus of any client"
+        )]
+        no_focus: bool,
     },
     /// Move the focused tab in the specified direction. [right|left]
     MoveTab {
@@ -1418,6 +1468,11 @@ pub enum CliAction {
         configuration: Option<PluginUserConfiguration>,
         #[clap(short, long, value_parser)]
         skip_plugin_cache: bool,
+        #[clap(
+            long,
+            help = "if set, will open the plugin pane without changing the focus of any client"
+        )]
+        no_focus: bool,
         /// Target a specific tab by ID
         #[clap(long, value_parser, conflicts_with("in-place"))]
         tab_id: Option<usize>,
